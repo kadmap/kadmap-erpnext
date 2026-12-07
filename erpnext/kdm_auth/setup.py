@@ -4,17 +4,32 @@ KDM ERPNext startup configuration.
 Creates the Frappe Social Login Key for Authentik OIDC. Called once per
 container start by kdm-entrypoint.sh after migrations complete.
 
-Authentication flow
--------------------
-1. User visits ERPNext → Frappe checks session → Guest
-2. Frappe redirects to /login
-3. erpnext-proxy nginx catches /login → 302 to login_via_provider?provider=Authentik
-4. Frappe calls login_via_provider → looks up "Authentik" Social Login Key
-5. Frappe builds authorization URL → redirects browser to Authentik
-6. Authentik sees existing KDM/k-client session → immediately approves
-7. Authentik redirects back with auth code to Frappe callback URL
-8. Frappe exchanges code (server-side via nginx-gateway) → access token → userinfo
-9. Frappe creates/updates User document → logs in → user sees the desk
+Authentication flow — Layer 1 (KDM session passthrough, fastest path)
+----------------------------------------------------------------------
+Before any login page is shown, auto_login_from_kdm_session (session.py)
+runs as a Frappe before_request hook:
+1. Checks browser request for a 'sessionid' cookie (the Django KDM API session).
+2. Calls GET http://django-api:8000/api/marketplace/isv-session/ with that cookie.
+3. If valid, creates the ERPNext User if this is their first visit, then calls
+   frappe.local.login_manager.login_as(email) — user reaches the desk with no
+   login page and no OIDC redirect at all.
+
+This covers k-client users (always have a KDM session) and any browser where
+the user has already authenticated with the KDM Django API.
+
+Authentication flow — Layer 2 (Authentik OIDC, browser without KDM session)
+------------------------------------------------------------------------------
+If Layer 1 finds no valid sessionid, Frappe falls back to its own auth check:
+1. User visits ERPNext → Frappe → Guest → 302 to /login
+2. erpnext-proxy nginx catches /login → server-side 302 to
+   login_via_provider?provider=Authentik  (no login page HTML is served)
+3. Frappe calls login_via_provider → looks up "Authentik" Social Login Key
+   created by this module → builds authorization URL → redirects to Authentik
+4. Authentik sees an existing KDM session → immediately approves (or prompts login)
+5. Authentik redirects back with auth code to APP_PUBLIC_URL/api/method/...custom
+6. Frappe exchanges code server-side (via nginx-gateway /oidc-internal/) for token
+7. Frappe fetches userinfo → creates/updates User → logs in → 302 to /app
+8. erpnext-proxy proxy_redirect rewrites /app → /apps/{ws}/{slug}/app
 
 Required env vars (injected by KDM provisioner):
   OIDC_CLIENT_ID      Authentik OAuth2 client ID

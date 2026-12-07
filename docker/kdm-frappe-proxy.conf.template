@@ -7,39 +7,47 @@
 # nginx variables ($1, $is_args, $args, $erp_path, $host, etc.) are left
 # untouched so they resolve at nginx request time.
 #
+# ── KDM ISV App Authentication Architecture ─────────────────────────────────────
+# Every app deployed to a KDM receives these standard env vars from the provisioner:
+#   KDM_API_INTERNAL_URL    http://django-api:8000
+#   AUTHENTIK_URL           browser-facing KDM URL (https://kdm-serial.local)
+#   AUTHENTIK_INTERNAL_URL  http://authentik-server:9000 (container-to-container)
+#   OIDC_CLIENT_ID / OIDC_CLIENT_SECRET / OIDC_APP_SLUG   per-instance credentials
+#   APP_PUBLIC_URL          this app's public base URL
+#   APP_SLUG / WORKSPACE_SLUG_SAFE   routing identifiers
+#
+# Two authentication layers (priority order):
+#
+#   Layer 1 — KDM session passthrough (zero redirects, works for k-client and
+#              any browser that already has a KDM session cookie):
+#     The app's backend middleware checks for a 'sessionid' cookie, calls
+#     GET {KDM_API_INTERNAL_URL}/api/marketplace/isv-session/ with that cookie,
+#     and auto-creates + auto-logs-in the user. No login page is shown. For
+#     ERPNext this is erpnext/kdm_auth/session.py::auto_login_from_kdm_session.
+#
+#   Layer 2 — Authentik OIDC fallback (for browsers with no KDM session):
+#     This proxy config intercepts the app's native login URL and issues a
+#     server-side 302 to the app's OIDC initiation endpoint. The app handles
+#     the full OIDC code-exchange server-side against Authentik. User is
+#     created/enabled on first login. The app's native login page is never
+#     shown. The KDM nginx gateway has no app-specific rules — all OIDC
+#     handling lives in this per-app proxy container.
+#
 # Required env vars (injected by MKDM pipeline at deploy time):
-#   APP_SLUG           - the KDM marketplace slug for this app (e.g. kadmap-erpnext)
+#   APP_SLUG            - the KDM marketplace slug for this app (e.g. kadmap-erpnext)
 #   WORKSPACE_SLUG_SAFE - workspace slug with hyphens → underscores (e.g. main_ws)
 
 server {
     listen 80;
     server_name _;
 
-    # ── ERPNext login — inject Authentik auto-redirect script ────────────────────
-    # Frappe builds the full Authentik authorization URL server-side (including the
-    # Redis-stored CSRF state), so we let the login page render then immediately
-    # click the Authentik button via injected JS rather than building the URL here.
-    location ~ ^/apps/[^/]+/${APP_SLUG}/login$ {
-        set $erp_path /login;
-        proxy_pass         http://erpnext-web:8000$erp_path$is_args$args;
-        proxy_http_version 1.1;
-        proxy_set_header   Host              $host;
-        proxy_set_header   X-Real-IP         $remote_addr;
-        proxy_set_header   X-Forwarded-For   $proxy_add_x_forwarded_for;
-        proxy_set_header   X-Forwarded-Proto https;
-        proxy_set_header   X-Forwarded-Host  $host;
-        proxy_set_header   Accept-Encoding   "";
-        proxy_read_timeout 30s;
-        proxy_hide_header  X-Frame-Options;
-        proxy_cookie_flags ~ . samesite=none secure;
-
-        sub_filter_types text/html;
-        sub_filter_once  off;
-        sub_filter 'href="/assets/'  'href="/apps/${WORKSPACE_SLUG_SAFE}/${APP_SLUG}/assets/';
-        sub_filter 'src="/assets/'   'src="/apps/${WORKSPACE_SLUG_SAFE}/${APP_SLUG}/assets/';
-        sub_filter '"/assets/'       '"/apps/${WORKSPACE_SLUG_SAFE}/${APP_SLUG}/assets/';
-        sub_filter "'/assets/"       "'/apps/${WORKSPACE_SLUG_SAFE}/${APP_SLUG}/assets/";
-        sub_filter '</body>' '<script>document.addEventListener("DOMContentLoaded",function(){var a=document.querySelector(".btn-Authentik");if(a)window.location.href=a.href;});</script></body>';
+    # ── ERPNext login — bypass native login page, go straight to Authentik OIDC ────
+    # Return a server-side 302 to Frappe's login_via_provider endpoint. Frappe
+    # builds the full Authentik authorization URL (including Redis CSRF state) and
+    # returns its own redirect to Authentik — the browser never receives or renders
+    # the native login page HTML.
+    location ~ ^(/apps/[^/]+/${APP_SLUG})/login {
+        return 302 $1/api/method/frappe.integrations.oauth2.login_via_provider?provider=Authentik;
     }
 
     # ── All other ERPNext paths ───────────────────────────────────────────────────
@@ -68,9 +76,14 @@ server {
         proxy_hide_header  Content-Security-Policy;
         proxy_cookie_flags ~ . samesite=none secure;
 
-        # Rewrite Frappe's server-side 301 /login?... redirects to include the
-        # workspace prefix so the browser lands on the proxied ERPNext login page.
-        proxy_redirect ~^/login(.*)$ /apps/${WORKSPACE_SLUG_SAFE}/${APP_SLUG}/login$1;
+        # Rewrite Frappe's server-side redirects to include the workspace prefix.
+        # /login?... — unauthenticated redirect to login page (then caught by the
+        #              login location above and forwarded to Authentik OIDC).
+        # /app/...   — post-OIDC login redirect to the main desk.
+        # /me        — Frappe redirects here after first-ever login (user profile).
+        proxy_redirect ~^/login(.*)$  /apps/${WORKSPACE_SLUG_SAFE}/${APP_SLUG}/login$1;
+        proxy_redirect ~^/app(/.*)?$  /apps/${WORKSPACE_SLUG_SAFE}/${APP_SLUG}/app$1;
+        proxy_redirect ~^/me(/.*)?$   /apps/${WORKSPACE_SLUG_SAFE}/${APP_SLUG}/me$1;
 
         sub_filter_types text/html text/javascript application/javascript;
         sub_filter_once  off;
