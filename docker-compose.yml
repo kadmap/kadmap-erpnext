@@ -77,6 +77,11 @@ services:
       DB_HOST:                 db
       REDIS_CACHE:             redis-cache:6379
       REDIS_QUEUE:             redis-queue:6379
+      # Authentik OIDC — provisioned by KDM, injected via docker compose env
+      OIDC_CLIENT_ID:          ${OIDC_CLIENT_ID:-}
+      OIDC_CLIENT_SECRET:      ${OIDC_CLIENT_SECRET:-}
+      OIDC_APP_SLUG:           ${OIDC_APP_SLUG:-}
+      AUTHENTIK_URL:           ${AUTHENTIK_URL:-}
     volumes:
       - erpnext-sites:/home/frappe/frappe-bench/sites
       - erpnext-logs:/home/frappe/frappe-bench/logs
@@ -243,13 +248,17 @@ configs:
           resolver 127.0.0.11 valid=30s;
 
           # ── ERPNext login — bypass login page, redirect straight to Authentik OIDC ──
-          # The user is always authenticated via Authentik (k-client-native session),
-          # so we skip the Frappe login page entirely. nginx issues a 302 directly to
-          # Frappe's social-login initiation endpoint. Frappe redirects to Authentik;
-          # Authentik sees the existing session and immediately redirects back with an
-          # auth code; Frappe completes the exchange and sets the ERPNext session cookie.
-          location ~ ^/apps/[^/]+/$${APP_SLUG}/login$ {
-              return 302 /apps/$${WORKSPACE_SLUG_SAFE}/$${APP_SLUG}/api/method/frappe.integrations.oauth2_logins.login_via_provider?provider=Authentik;
+          # nginx issues a 302 to Frappe's social-login initiation endpoint. Frappe
+          # builds the OAuth2 authorization URL and redirects to Authentik; Authentik
+          # sees the existing KDM session and immediately redirects back; Frappe
+          # completes the code exchange and sets the ERPNext session cookie.
+          #
+          # Use X-Forwarded-Proto from nginx-gateway (always "https") so the redirect
+          # Location is https:// — the internal connection to erpnext-proxy is HTTP.
+          location ~ ^(/apps/[^/]+/$${APP_SLUG})/login {
+              set $$fwd_scheme $$http_x_forwarded_proto;
+              if ($$fwd_scheme = "") { set $$fwd_scheme $$scheme; }
+              return 302 $$fwd_scheme://$$host$1/api/method/frappe.integrations.oauth2_logins.login_via_provider?provider=Authentik;
           }
 
           # ── All other ERPNext paths ───────────────────────────────────────────────────
@@ -273,7 +282,9 @@ configs:
               proxy_hide_header  Content-Security-Policy;
               proxy_cookie_flags ~ . samesite=none secure;
 
-              proxy_redirect ~^/login(.*)$ /apps/$${WORKSPACE_SLUG_SAFE}/$${APP_SLUG}/login$1;
+              proxy_redirect ~^/login(.*)$  /apps/$${WORKSPACE_SLUG_SAFE}/$${APP_SLUG}/login$1;
+              proxy_redirect ~^/app(/.*)?$ /apps/$${WORKSPACE_SLUG_SAFE}/$${APP_SLUG}/app$1;
+              proxy_redirect ~^/me(/.*)?$  /apps/$${WORKSPACE_SLUG_SAFE}/$${APP_SLUG}/me$1;
 
               sub_filter_types text/html text/javascript application/javascript;
               sub_filter_once  off;

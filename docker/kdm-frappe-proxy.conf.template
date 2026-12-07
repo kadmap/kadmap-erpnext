@@ -46,8 +46,14 @@ server {
     # builds the full Authentik authorization URL (including Redis CSRF state) and
     # returns its own redirect to Authentik — the browser never receives or renders
     # the native login page HTML.
+    #
+    # Use X-Forwarded-Proto set by nginx-gateway (always "https" for ISV apps)
+    # so the redirect Location is https:// rather than http:// (the internal
+    # erpnext-proxy connection is plain HTTP even though the browser is on HTTPS).
     location ~ ^(/apps/[^/]+/${APP_SLUG})/login {
-        return 302 $1/api/method/frappe.integrations.oauth2.login_via_provider?provider=Authentik;
+        set $fwd_scheme $http_x_forwarded_proto;
+        if ($fwd_scheme = "") { set $fwd_scheme $scheme; }
+        return 302 $fwd_scheme://$host$1/api/method/frappe.integrations.oauth2_logins.login_via_provider?provider=Authentik;
     }
 
     # ── All other ERPNext paths ───────────────────────────────────────────────────

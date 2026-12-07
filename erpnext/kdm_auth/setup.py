@@ -109,8 +109,11 @@ def seed_authentik_provider() -> None:
     doc.save(ignore_permissions=True)
     frappe.db.commit()
 
+    # Frappe v14 uses System Settings.enable_social_login; v15 removed this
+    # field (social login is enabled per-Social Login Key). Guard with hasattr
+    # so the seed works on both versions.
     system_settings = frappe.get_single("System Settings")
-    if not system_settings.enable_social_login:
+    if hasattr(system_settings, "enable_social_login") and not system_settings.enable_social_login:
         system_settings.enable_social_login = 1
         system_settings.save(ignore_permissions=True)
         frappe.db.commit()
