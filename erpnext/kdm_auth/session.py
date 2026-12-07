@@ -132,3 +132,19 @@ def block_password_reset(**kwargs):
         _("Password reset is disabled. Please sign in using your organisation's SSO."),
         frappe.PermissionError,
     )
+
+
+@frappe.whitelist(allow_guest=True)
+def block_signup(**kwargs):
+    frappe.throw(
+        _("Sign-up is disabled. Please contact your organisation administrator."),
+        frappe.PermissionError,
+    )
+
+
+@frappe.whitelist(allow_guest=True)
+def block_password_change(**kwargs):
+    frappe.throw(
+        _("Password change is disabled. Please sign in using your organisation's SSO."),
+        frappe.PermissionError,
+    )

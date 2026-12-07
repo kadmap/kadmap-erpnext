@@ -56,6 +56,16 @@ server {
         return 302 $fwd_scheme://$host$1/api/method/frappe.integrations.oauth2_logins.login_via_provider?provider=Authentik;
     }
 
+    # ── Block native signup and password pages — redirect to Authentik OIDC ────────
+    # Frappe's /register and /update-password are disabled on KDM. Any browser
+    # that lands on these paths is redirected to the OIDC initiation endpoint,
+    # which prompts Authentik (or silently approves if already signed in).
+    location ~ ^(/apps/[^/]+/${APP_SLUG})/(register|update-password) {
+        set $fwd_scheme $http_x_forwarded_proto;
+        if ($fwd_scheme = "") { set $fwd_scheme $scheme; }
+        return 302 $fwd_scheme://$host$1/api/method/frappe.integrations.oauth2_logins.login_via_provider?provider=Authentik;
+    }
+
     # ── All other ERPNext paths ───────────────────────────────────────────────────
     # Strip the /apps/{ws}/{slug} prefix before proxying to Frappe (port 8000).
     # Frappe uses absolute asset paths (/assets/..., /files/...) that the browser

@@ -80,8 +80,9 @@ fi
 # — in that case we keep password login enabled rather than locking admins out.
 log "Configuring Authentik OIDC provider ..."
 if ${BENCH} execute erpnext.kdm_auth.setup.seed_authentik_provider; then
-    log "Authentik OIDC configured. Disabling password-based login ..."
+    log "Authentik OIDC configured. Disabling password-based login and signup ..."
     ${BENCH} set-config disable_user_pass_login 1
+    ${BENCH} set-config disable_signup 1
 else
     log "WARNING: OIDC not fully configured — password login remains enabled."
 fi

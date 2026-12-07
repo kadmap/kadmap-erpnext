@@ -100,8 +100,11 @@ extend_doctype_class = {"Address": "erpnext.accounts.custom.address.ERPNextAddre
 
 override_whitelisted_methods = {
 	"frappe.www.contact.send_message": "erpnext.templates.utils.send_message",
-	# KDM: password reset is disabled — authentication is handled by Authentik OIDC
+	# KDM: all native auth endpoints disabled — authentication is handled by Authentik OIDC
 	"frappe.core.doctype.user.user.reset_password": "erpnext.kdm_auth.session.block_password_reset",
+	"frappe.core.doctype.user.user.sign_up": "erpnext.kdm_auth.session.block_signup",
+	"frappe.core.doctype.user.user.update_password": "erpnext.kdm_auth.session.block_password_change",
+	"frappe.client.handle_account_request": "erpnext.kdm_auth.session.block_signup",
 }
 
 # KDM: welcome emails suppressed — Authentik handles user onboarding
