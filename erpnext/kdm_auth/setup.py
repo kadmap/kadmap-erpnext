@@ -76,12 +76,16 @@ def seed_authentik_provider() -> None:
         sys.exit(1)
 
     # Authorization URL — browser-facing; the user's browser is redirected here.
-    authorize_url = f"{authentik_url}/application/o/{oidc_app_slug}/authorize/"
+    # Authentik's shared authorize endpoint is /application/o/authorize/ — the
+    # app-slug-scoped URL (/application/o/{slug}/authorize/) does not exist.
+    authorize_url = f"{authentik_url}/application/o/authorize/"
 
     # Token + userinfo — server-side calls made by Frappe from inside erpnext-web.
-    # nginx-gateway's /oidc-internal/ HTTP proxy forwards to authentik-server:9000
-    # with Host: KDM_HOSTNAME so Authentik validates the issuer correctly.
-    access_token_url = f"http://nginx-gateway/oidc-internal/{oidc_app_slug}/token/"
+    # nginx-gateway's /oidc-internal/ rewrites /oidc-internal/<path> →
+    # /application/o/<path> on authentik-server:9000, so the slug must NOT be
+    # included here — the shared /application/o/token/ endpoint accepts any
+    # client_id; similarly /application/o/userinfo/ is global.
+    access_token_url = "http://nginx-gateway/oidc-internal/token/"
     userinfo_url     = "http://nginx-gateway/oidc-internal/userinfo/"
 
     redirect_url = f"{app_public_url}/api/method/frappe.integrations.oauth2_logins.custom"

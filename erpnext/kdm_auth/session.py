@@ -99,18 +99,34 @@ def auto_login_from_kdm_session():
         _redirect_to_login()
         return
 
-    email = resp.json().get("email", "")
+    data = resp.json()
+    email = data.get("email", "")
     if not email:
         _redirect_to_login()
         return
 
     # Create the user in ERPNext if this is their first access.
     if not frappe.db.exists("User", email):
-        _ensure_frappe_user(email, resp.json().get("name", ""))
+        _ensure_frappe_user(email, data.get("name", ""))
+
+    # Grant System Manager role to workspace admins so they have full ERPNext
+    # access matching their KDM admin status.
+    if data.get("is_admin"):
+        _ensure_admin_roles(email)
 
     # Login without password — sets the Frappe session cookie in the response
     # so subsequent requests come in already authenticated.
     frappe.local.login_manager.login_as(email)
+    frappe.db.commit()
+
+
+def _ensure_admin_roles(email: str) -> None:
+    """Ensure a KDM workspace admin has System Manager role in ERPNext."""
+    user = frappe.get_doc("User", email)
+    if any(r.role == "System Manager" for r in user.roles):
+        return
+    user.append("roles", {"role": "System Manager"})
+    user.save(ignore_permissions=True)
     frappe.db.commit()
 
 
@@ -139,17 +155,33 @@ def on_session_creation(login_manager):
     if user.name in ("Administrator", "Guest"):
         return
 
-    # If the user already has roles assigned (returning user), nothing to do.
+    # Check KDM admin status so both the KDM session passthrough (Layer 1) and
+    # the OIDC login path (Layer 2) promote workspace admins to System Manager.
+    session_key = getattr(getattr(frappe, "request", None), "cookies", {}).get("sessionid", "")
+    if session_key:
+        try:
+            import requests as _req
+            kdm_url = os.environ.get("KDM_API_INTERNAL_URL", "http://django-api:8000").rstrip("/")
+            resp = _req.get(
+                f"{kdm_url}/api/marketplace/isv-session/",
+                cookies={"sessionid": session_key},
+                timeout=2,
+            )
+            if resp.status_code == 200 and resp.json().get("is_admin"):
+                _ensure_admin_roles(user.name)
+                return
+        except Exception:
+            pass
+
+    # Non-admin users: if they have no roles yet, assign the default "All" role
+    # so they can at least reach the desk.
+    user = frappe.get_doc("User", login_manager.user)
     if user.roles:
         return
 
-    # Assign the default "All" role profile so the user can at least reach the
-    # desk. KDM admins configure proper roles through Authentik groups → ERPNext
-    # role profiles mapping.
     if frappe.db.exists("Role Profile", "All"):
         user.role_profile_name = "All"
     else:
-        # Fallback: directly grant the built-in All role
         user.append("roles", {"role": "All"})
 
     user.save(ignore_permissions=True)
