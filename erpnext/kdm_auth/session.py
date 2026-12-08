@@ -6,6 +6,12 @@ KDM session hooks — applied via erpnext/hooks.py.
       auto-logs them into ERPNext.  No login page is ever shown; the user's
       existing k-client/Authentik session is the sole credential.
 
+      If no KDM session cookie is present (or the cookie is invalid), issues a
+      302 redirect to /login so the erpnext-proxy can intercept it and forward
+      the browser to the Authentik OIDC flow.  Frappe serves the login page as
+      HTTP 200 OK at any unauthenticated URL, so proxy_redirect never fires;
+      this hook is the only reliable place to issue the redirect.
+
   suppress_user_welcome_email  doc_events → User → before_insert
       Prevents Frappe sending "Welcome to ERPNext" emails.
 
@@ -27,6 +33,15 @@ from frappe import _
 _SKIP_PREFIXES = ("/api/", "/assets/", "/files/", "/__/", "/socket.io", "/favicon", "/robots")
 
 
+def _redirect_to_login():
+    """Issue a Frappe-level 302 redirect to /login and stop request processing."""
+    from frappe.exceptions import Redirect
+
+    frappe.local.response["type"] = "redirect"
+    frappe.local.response["location"] = "/login"
+    raise Redirect
+
+
 def auto_login_from_kdm_session():
     """
     Frappe before_request hook: validate the browser's KDM session cookie
@@ -35,8 +50,9 @@ def auto_login_from_kdm_session():
     Runs before every request; exits immediately when:
     - The user already has a valid ERPNext session (not Guest).
     - The request is for a non-HTML path (assets, API, etc.).
-    - No 'sessionid' cookie is present.
-    - The KDM API does not confirm the session (network error, 401, etc.).
+
+    If no valid KDM session is found, redirects to /login so the
+    erpnext-proxy can forward the browser to Authentik OIDC.
     """
     # Already authenticated — nothing to do.
     if getattr(frappe.local, "session", None) and frappe.session.user not in ("", "Guest"):
@@ -52,8 +68,16 @@ def auto_login_from_kdm_session():
     if any(path.startswith(p) for p in _SKIP_PREFIXES):
         return
 
+    # Also skip /login itself to avoid a redirect loop in case the hook fires
+    # for a request that somehow reaches Frappe on the /login path.
+    if path == "/login" or path.startswith("/login?"):
+        return
+
     session_key = frappe.request.cookies.get("sessionid", "")
     if not session_key:
+        # No KDM session cookie — redirect to /login so the erpnext-proxy
+        # intercepts it and starts the Authentik OIDC flow.
+        _redirect_to_login()
         return
 
     kdm_url = os.environ.get("KDM_API_INTERNAL_URL", "http://django-api:8000").rstrip("/")
@@ -65,13 +89,16 @@ def auto_login_from_kdm_session():
             timeout=2,
         )
     except Exception:
+        _redirect_to_login()
         return
 
     if resp.status_code != 200:
+        _redirect_to_login()
         return
 
     email = resp.json().get("email", "")
     if not email:
+        _redirect_to_login()
         return
 
     # Create the user in ERPNext if this is their first access.
