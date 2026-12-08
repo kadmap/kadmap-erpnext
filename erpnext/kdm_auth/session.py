@@ -8,9 +8,12 @@ KDM session hooks — applied via erpnext/hooks.py.
 
       If no KDM session cookie is present (or the cookie is invalid), issues a
       302 redirect to /login so the erpnext-proxy can intercept it and forward
-      the browser to the Authentik OIDC flow.  Frappe serves the login page as
-      HTTP 200 OK at any unauthenticated URL, so proxy_redirect never fires;
+      the browser to the Authentik OIDC flow.  Frappe v15 serves the login page
+      as HTTP 200 OK at any unauthenticated URL, so proxy_redirect never fires;
       this hook is the only reliable place to issue the redirect.
+      After OIDC login Frappe redirects to /desk (not /app — Frappe v15 moved
+      the desk URL); the proxy_redirect rule catches /desk and rewrites it to
+      the KDM sub-path.
 
   suppress_user_welcome_email  doc_events → User → before_insert
       Prevents Frappe sending "Welcome to ERPNext" emails.
