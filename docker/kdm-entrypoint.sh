@@ -58,6 +58,12 @@ else
     ${BENCH} migrate
 fi
 
+# ── Auto-complete ERPNext setup wizard ────────────────────────────────────────
+# complete_setup() is idempotent — it checks setup_complete before doing
+# anything, so this is safe to call on every container start.
+log "Running KDM setup completion ..."
+${BENCH} execute erpnext.kdm_auth.kdm_setup.complete_setup || log "WARNING: kdm_setup.complete_setup failed (non-fatal)."
+
 # ── Set public server URL ──────────────────────────────────────────────────────
 # APP_PUBLIC_URL is injected by the KDM provisioner and is the URL the browser
 # uses to reach this ERPNext instance.

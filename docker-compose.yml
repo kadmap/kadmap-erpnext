@@ -77,6 +77,8 @@ services:
       DB_HOST:                 db
       REDIS_CACHE:             redis-cache:6379
       REDIS_QUEUE:             redis-queue:6379
+      # Workspace identity — used by kdm_setup.complete_setup() on first run
+      KDM_COMPANY_NAME:        ${KDM_COMPANY_NAME:-}
       # Authentik OIDC — provisioned by KDM, injected via docker compose env
       OIDC_CLIENT_ID:          ${OIDC_CLIENT_ID:-}
       OIDC_CLIENT_SECRET:      ${OIDC_CLIENT_SECRET:-}
