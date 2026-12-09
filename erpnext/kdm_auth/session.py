@@ -172,16 +172,30 @@ def _ensure_admin_roles(email: str) -> None:
     # In Frappe v15 User.name is an auto-generated hash, not the email.
     user_name = _get_user_name_by_email(email) or email
     user = frappe.get_doc("User", user_name)
-    needs_save = False
+
     if user.user_type != "System User":
         user.user_type = "System User"
-        needs_save = True
-    if not any(r.role == "System Manager" for r in user.roles):
-        user.append("roles", {"role": "System Manager"})
-        needs_save = True
-    if needs_save:
         user.save(ignore_permissions=True)
         frappe.db.commit()
+
+    # In Frappe v15, user.save() does not reliably persist child table rows
+    # (User Role) in before_request or bench execute contexts. Use a direct
+    # SQL upsert so the role is always written even when the doc save path fails.
+    if not any(r.role == "System Manager" for r in user.roles):
+        already_exists = frappe.db.sql(
+            "SELECT name FROM `tabUser Role` WHERE parent=%s AND role=%s LIMIT 1",
+            (user_name, "System Manager"),
+        )
+        if not already_exists:
+            frappe.db.sql(
+                """INSERT INTO `tabUser Role`
+                   (name, creation, modified, modified_by, owner,
+                    docstatus, idx, role, parent, parentfield, parenttype)
+                   VALUES (%s, NOW(), NOW(), 'Administrator', 'Administrator',
+                           0, 1, 'System Manager', %s, 'roles', 'User')""",
+                (frappe.generate_hash("User Role", 10), user_name),
+            )
+            frappe.db.commit()
 
 
 def _ensure_frappe_user(email: str, full_name: str = "") -> None:
@@ -255,18 +269,27 @@ def on_session_creation(login_manager):
         except Exception:
             pass
 
-    # Non-admin users: if they have no roles yet, assign the default "All" role
-    # so they can at least reach the desk.
+    # Non-admin users: if they have no roles yet, assign "All" via direct SQL
+    # (user.save() does not reliably persist child table rows in Frappe v15).
     user = frappe.get_doc("User", login_manager.user)
     if user.roles:
         return
 
-    if frappe.db.exists("Role Profile", "All"):
-        user.role_profile_name = "All"
-    else:
-        user.append("roles", {"role": "All"})
+    has_role = frappe.db.sql(
+        "SELECT name FROM `tabUser Role` WHERE parent=%s LIMIT 1",
+        (login_manager.user,),
+    )
+    if has_role:
+        return
 
-    user.save(ignore_permissions=True)
+    frappe.db.sql(
+        """INSERT INTO `tabUser Role`
+           (name, creation, modified, modified_by, owner,
+            docstatus, idx, role, parent, parentfield, parenttype)
+           VALUES (%s, NOW(), NOW(), 'Administrator', 'Administrator',
+                   0, 1, 'All', %s, 'roles', 'User')""",
+        (frappe.generate_hash("User Role", 10), login_manager.user),
+    )
     frappe.db.commit()
 
 
