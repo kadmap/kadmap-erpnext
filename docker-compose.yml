@@ -274,7 +274,7 @@ configs:
           location ~ ^/apps/[^/]+/$${APP_SLUG}/me {
               set $$fwd_scheme $$http_x_forwarded_proto;
               if ($$fwd_scheme = "") { set $$fwd_scheme $$scheme; }
-              return 302 $$fwd_scheme://$$host/apps/$${WORKSPACE_SLUG_SAFE}/$${APP_SLUG}/desk;
+              return 302 $$fwd_scheme://$$host/apps/$${WORKSPACE_SLUG_SAFE}/$${APP_SLUG}/app;
           }
 
           # ── All other ERPNext paths ───────────────────────────────────────────────────
@@ -299,6 +299,7 @@ configs:
               proxy_cookie_flags ~ . samesite=none secure;
 
               proxy_redirect ~^/login(.*)$  /apps/$${WORKSPACE_SLUG_SAFE}/$${APP_SLUG}/login$1;
+              proxy_redirect ~^/app(/.*)?$   /apps/$${WORKSPACE_SLUG_SAFE}/$${APP_SLUG}/app$1;
               proxy_redirect ~^/desk(/.*)?$  /apps/$${WORKSPACE_SLUG_SAFE}/$${APP_SLUG}/desk$1;
               proxy_redirect ~^/me(/.*)?$   /apps/$${WORKSPACE_SLUG_SAFE}/$${APP_SLUG}/me$1;
 

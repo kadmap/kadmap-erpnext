@@ -45,6 +45,15 @@ def _redirect_to_login():
     raise Redirect
 
 
+def _redirect_to_desk():
+    """Issue a Frappe-level 302 redirect to /app (the ERPNext desk)."""
+    from frappe.exceptions import Redirect
+
+    frappe.local.response["type"] = "redirect"
+    frappe.local.response["location"] = "/app"
+    raise Redirect
+
+
 def _get_user_name_by_email(email: str) -> str | None:
     """Return the Frappe User document name for the given email, or None.
 
@@ -102,6 +111,11 @@ def auto_login_from_kdm_session():
                                 pass
         except Exception:
             pass
+        # Logged-in user at website root → send to the desk.
+        # Frappe v15 serves the website homepage at "/" (shows just the logo);
+        # the desk lives at "/app".
+        if getattr(frappe.request, "path", "") == "/":
+            _redirect_to_desk()
         return
 
     # Avoid re-running within the same request lifecycle.
@@ -165,6 +179,12 @@ def auto_login_from_kdm_session():
     # so subsequent requests come in already authenticated.
     frappe.local.login_manager.login_as(user_name)
     frappe.db.commit()
+
+    # After logging in, redirect to the desk so the user doesn't land on the
+    # Frappe website homepage ("/") which shows only the ERPNext logo.
+    # The nginx proxy_redirect rule rewrites "/app" → the KDM sub-path.
+    if path == "/":
+        _redirect_to_desk()
 
 
 def _ensure_admin_roles(email: str) -> None:
