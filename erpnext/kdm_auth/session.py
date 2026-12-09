@@ -37,21 +37,15 @@ _SKIP_PREFIXES = ("/api/", "/assets/", "/files/", "/__/", "/socket.io", "/favico
 
 
 def _redirect_to_login():
-    """Issue a Frappe-level 302 redirect to /login and stop request processing."""
-    from frappe.exceptions import Redirect
-
+    """Set a Frappe-level 302 redirect to /login; caller must return immediately."""
     frappe.local.response["type"] = "redirect"
     frappe.local.response["location"] = "/login"
-    raise Redirect
 
 
 def _redirect_to_desk():
-    """Issue a Frappe-level 302 redirect to /app (the ERPNext desk)."""
-    from frappe.exceptions import Redirect
-
+    """Set a Frappe-level 302 redirect to /app; caller must return immediately."""
     frappe.local.response["type"] = "redirect"
     frappe.local.response["location"] = "/app"
-    raise Redirect
 
 
 def _get_user_name_by_email(email: str) -> str | None:
